@@ -1,0 +1,131 @@
+import 'server-only';
+import { Document, DocumentMeta } from "@/types";
+import fs from "fs";
+import path from "path";
+import matter from "gray-matter";
+
+// Base path for documentation files
+const DOCS_PATH = path.join(process.cwd(), "project-overview");
+
+// Get all document paths
+export const getDocumentPaths = (): string[] => {
+  const walkDir = (dir: string, fileList: string[] = []): string[] => {
+    try {
+      const files = fs.readdirSync(dir);
+      
+      files.forEach(file => {
+        const filePath = path.join(dir, file);
+        const stat = fs.statSync(filePath);
+        
+        if (stat.isDirectory()) {
+          walkDir(filePath, fileList);
+        } else if (file.endsWith(".md")) {
+          fileList.push(filePath);
+        }
+      });
+    } catch (error) {
+      console.error(`Error reading directory ${dir}:`, error);
+    }
+    
+    return fileList;
+  };
+  
+  return walkDir(DOCS_PATH);
+};
+
+// Get document metadata for all documents
+export const getAllDocuments = (): DocumentMeta[] => {
+  const docPaths = getDocumentPaths();
+  
+  return docPaths.map(filePath => {
+    try {
+      const fileContents = fs.readFileSync(filePath, "utf8");
+      const { data, content } = matter(fileContents);
+      const relativePath = filePath.replace(DOCS_PATH, "").replace(/\\/g, "/");
+      const id = relativePath.replace(/\//g, "-").replace(/\.md$/, "");
+      
+      // Extract the first heading as title if not in frontmatter
+      const titleMatch = content.match(/^# (.+)$/m);
+      const title = data.title || (titleMatch ? titleMatch[1] : path.basename(filePath, ".md"));
+      
+      // Use directory as category if not specified in frontmatter
+      const category = data.category || path.dirname(relativePath).split('/').pop() || "Uncategorized";
+      
+      return {
+        id,
+        title,
+        path: relativePath,
+        category,
+        description: data.description || extractDescription(content),
+        lastUpdated: data.lastUpdated || new Date().toISOString(),
+      };
+    } catch (error) {
+      console.error(`Error processing ${filePath}:`, error);
+      return {
+        id: path.basename(filePath, ".md"),
+        title: path.basename(filePath, ".md"),
+        path: filePath.replace(DOCS_PATH, "").replace(/\\/g, "/"),
+        category: "Error",
+        description: "Failed to load document",
+      };
+    }
+  });
+};
+
+// Get a specific document by path
+export const getDocumentByPath = (docPath: string): Document | null => {
+  const fullPath = path.join(DOCS_PATH, docPath);
+  
+  try {
+    if (!fs.existsSync(`${fullPath}.md`)) {
+      return null;
+    }
+    
+    const fileContents = fs.readFileSync(`${fullPath}.md`, "utf8");
+    const { data, content } = matter(fileContents);
+    const relativePath = `${docPath}.md`;
+    const id = relativePath.replace(/\//g, "-").replace(/\.md$/, "");
+    
+    // Extract the first heading as title if not in frontmatter
+    const titleMatch = content.match(/^# (.+)$/m);
+    const title = data.title || (titleMatch ? titleMatch[1] : path.basename(docPath));
+    
+    // Use directory as category if not specified in frontmatter
+    const category = data.category || path.dirname(relativePath).split('/').pop() || "Uncategorized";
+    
+    return {
+      id,
+      title,
+      path: relativePath,
+      category,
+      description: data.description || extractDescription(content),
+      lastUpdated: data.lastUpdated || new Date().toISOString(),
+      content,
+    };
+  } catch (error) {
+    console.error(`Error loading document ${docPath}:`, error);
+    return null;
+  }
+};
+
+// Extract a description from the content (first paragraph after the title)
+const extractDescription = (content: string): string => {
+  // Remove title
+  const withoutTitle = content.replace(/^# .+$/m, "").trim();
+  
+  // Get first paragraph (text before first empty line)
+  const match = withoutTitle.match(/^(.+?)(?:\n\s*\n|$)/s);
+  
+  if (match) {
+    // Remove markdown formatting
+    return match[1]
+      .replace(/\*\*(.+?)\*\*/g, "$1") // Bold
+      .replace(/\*(.+?)\*/g, "$1") // Italic
+      .replace(/\[(.+?)\]\(.+?\)/g, "$1") // Links
+      .replace(/#{1,6} /g, "") // Headers
+      .replace(/`(.+?)`/g, "$1") // Inline code
+      .substring(0, 200) + (match[1].length > 200 ? "..." : "");
+  }
+  
+  return "No description available";
+};
